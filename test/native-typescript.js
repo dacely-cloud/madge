@@ -65,6 +65,32 @@ describe('Native TypeScript graph', () => {
 		await assert.rejects(madge(filename, {strict: true}), /Cannot resolve/);
 	});
 
+	it('collects ToilScript migration imports in strict mode when explicitly enabled', async () => {
+		const folder = path.join(directory, 'migrations');
+		const migration = path.join(folder, 'Settings.migration.ts');
+		await fs.mkdir(folder);
+		await fs.writeFile(path.join(directory, 'settings.ts'), 'export class Settings {}');
+		const source = [
+			'import {Settings} from "../settings";',
+			'// A migration may contain non-ASCII text, e.g. révision.',
+			'@migrate',
+			'export function upgrade(): Settings { return new Settings(); }'
+		].join('\r\n');
+		await fs.writeFile(migration, source);
+		const options = {fileExtensions: ['ts'], strict: true, detectiveOptions: {ts: {toilscriptMigrations: true}}};
+		await assert.rejects(madge(migration, {strict: true}), /Decorators are not valid here/);
+		assert.deepEqual((await madge(folder, {...options, baseDir: directory})).obj(), {
+			'migrations/Settings.migration.ts': ['settings.ts'],
+			'settings.ts': []
+		});
+		await fs.writeFile(path.join(directory, 'settings.ts'), 'import "./migrations/Settings.migration"; export class Settings {}');
+		assert.equal((await madge(folder, {...options, baseDir: directory})).circular().length, 1);
+		await fs.writeFile(migration, source.replace('@migrate', '@unknown'));
+		await assert.rejects(madge(migration, options), /Decorators are not valid here/);
+		await fs.writeFile(migration, source + '\r\nexport const broken: =');
+		await assert.rejects(madge(migration, options), /Cannot analyze/);
+	});
+
 	it('resolves packages exposing only TypeScript declarations for type-only imports', async () => {
 		const dependency = path.join(directory, 'node_modules/types-only');
 		await fs.mkdir(dependency, {recursive: true});
